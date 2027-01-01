@@ -550,130 +550,84 @@ Item {
                 width: monitorScrollView.availableWidth
                 spacing: 8
 
-                // 1. Compact System Status Strip
+                // 1. Clean & Detailed System Status / Sparkline Card
                 Rectangle {
                     Layout.fillWidth: true
-                    height: 80 // Increased height for sparkline
-                    radius: 6
-                    color: Qt.rgba(1, 1, 1, 0.03)
-                    border.color: Qt.rgba(1, 1, 1, 0.07)
+                    implicitHeight: monitorCardCol.implicitHeight + 16
+                    radius: 8
+                    color: Qt.rgba(1, 1, 1, 0.04)
+                    border.color: Qt.rgba(1, 1, 1, 0.08)
                     border.width: 1
 
-                    RowLayout {
+                    ColumnLayout {
+                        id: monitorCardCol
                         anchors.fill: parent
                         anchors.margins: 10
                         spacing: 8
 
-                        ColumnLayout {
-                            spacing: 4
+                        RowLayout {
                             Layout.fillWidth: true
+                            Text {
+                                text: "SYSTEM HEALTH & TREND"
+                                font.pixelSize: 10
+                                font.weight: Font.Bold
+                                font.letterSpacing: 0.8
+                                color: "#a1a1aa"
+                                Layout.fillWidth: true
+                            }
+                            Text {
+                                text: (plasmoidItem ? plasmoidItem.healthActiveProviders : 0) + "/" + (plasmoidItem ? plasmoidItem.healthConfiguredProviders : 0) + " Active"
+                                font.pixelSize: 11
+                                font.weight: Font.Bold
+                                color: (plasmoidItem && plasmoidItem.healthActiveProviders > 0) ? "#34d399" : "#f87171"
+                            }
+                        }
+
+                        // Sparkline Chart Container
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 4
 
                             RowLayout {
-                                spacing: 8
-                                Rectangle {
-                                    width: 6
-                                    height: 6
-                                    radius: 3
-                                    color: (plasmoidItem && plasmoidItem.healthActiveProviders > 0) ? "#10b981" : "#ef4444"
+                                Layout.fillWidth: true
+                                Text {
+                                    text: "30-Day Cost Trend"
+                                    font.pixelSize: 11
+                                    color: "#d4d4d8"
+                                    Layout.fillWidth: true
                                 }
                                 Text {
-                                    text: (plasmoidItem ? plasmoidItem.healthActiveProviders : 0) + " of " +
-                                          (plasmoidItem ? plasmoidItem.healthConfiguredProviders : 0) + " providers active"
+                                    text: "Today: " + Utils.formatCost(root.todaySpend)
                                     font.pixelSize: 11
-                                    color: "#fafafa"
+                                    font.weight: Font.DemiBold
+                                    color: "#38bdf8"
                                 }
                             }
 
-                            // Sparkline
                             Row {
-                                height: 34
+                                height: 38
                                 Layout.fillWidth: true
                                 spacing: 2
                                 Repeater {
                                     model: plasmoidItem ? plasmoidItem.trendPointsModel : []
                                     delegate: Rectangle {
                                         width: Math.max(2, (parent.width / 31) - 2)
-                                        height: Math.max(2, (modelData.cost / (Math.max(root.todaySpend, 0.01) * 1.5) * 32))
-                                        radius: 1.5
-                                        color: sparkArea.containsMouse ? "#38bdf8" : Qt.rgba(56/255, 189/255, 248/255, 0.4)
+                                        height: Math.max(3, (modelData.cost / (Math.max(root.todaySpend, 0.01) * 1.5) * 36))
+                                        radius: 2
+                                        color: sparkArea.containsMouse ? "#38bdf8" : Qt.rgba(56/255, 189/255, 248/255, 0.45)
                                         anchors.bottom: parent.bottom
 
                                         Behavior on color { ColorAnimation { duration: 150 } }
 
-                                        // Tooltip for sparkline bar
                                         MouseArea {
+                                            id: sparkArea
                                             anchors.fill: parent
                                             hoverEnabled: true
-                                            id: sparkArea
                                         }
                                         QQC2.ToolTip.visible: sparkArea.containsMouse
-                                        QQC2.ToolTip.text: modelData.date + ": " + Utils.formatCost(modelData.cost)
+                                        QQC2.ToolTip.text: modelData.date + " — " + Utils.formatCost(modelData.cost) + " (" + modelData.tokens.toLocaleString() + " tokens)"
                                     }
                                 }
-                            }
-                        }
-
-                        Rectangle {
-                            id: breakerPill
-                            height: 18
-                            radius: 3
-
-                            readonly property int breakers: plasmoidItem ? plasmoidItem.healthBreakersOpen : 0
-                            readonly property int activeCount: plasmoidItem ? plasmoidItem.healthActiveProviders : 0
-                            readonly property int configuredCount: plasmoidItem ? plasmoidItem.healthConfiguredProviders : 0
-                            readonly property int inactiveCount: Math.max(0, configuredCount - activeCount)
-
-                            color: {
-                                if (breakers > 0) return Qt.rgba(239/255, 68/255, 68/255, 0.15);
-                                if (inactiveCount > 0) return Qt.rgba(1, 1, 1, 0.06);
-                                return Qt.rgba(16/255, 185/255, 129/255, 0.12);
-                            }
-                            border.color: {
-                                if (breakers > 0) return Qt.rgba(239/255, 68/255, 68/255, 0.35);
-                                if (inactiveCount > 0) return Qt.rgba(1, 1, 1, 0.10);
-                                return Qt.rgba(16/255, 185/255, 129/255, 0.25);
-                            }
-                            border.width: 1
-                            implicitWidth: breakerTxt.implicitWidth + 12
-                            Layout.alignment: Qt.AlignVCenter
-
-                            Text {
-                                id: breakerTxt
-                                anchors.centerIn: parent
-                                text: {
-                                    if (breakerPill.breakers > 0) {
-                                        return breakerPill.breakers + " tripped";
-                                    }
-                                    if (breakerPill.inactiveCount > 0) {
-                                        return breakerPill.inactiveCount + " inactive";
-                                    }
-                                    return "All active";
-                                }
-                                font.pixelSize: 9
-                                font.weight: Font.DemiBold
-                                color: {
-                                    if (breakerPill.breakers > 0) return "#ef4444";
-                                    if (breakerPill.inactiveCount > 0) return "#a1a1aa";
-                                    return "#34d399";
-                                }
-                            }
-
-                            MouseArea {
-                                id: breakerMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                            }
-
-                            QQC2.ToolTip.visible: breakerMouse.containsMouse
-                            QQC2.ToolTip.text: {
-                                if (breakerPill.breakers > 0) {
-                                    return "Circuit Breakers: " + breakerPill.breakers + " tripped offline due to errors";
-                                }
-                                if (breakerPill.inactiveCount > 0) {
-                                    return breakerPill.activeCount + " active providers · " +
-                                           breakerPill.inactiveCount + " disabled in OmniRoute settings (e.g. kiro) · 0 errors";
-                                }
-                                return "All configured providers are active and responding with 0 errors";
                             }
                         }
                     }
