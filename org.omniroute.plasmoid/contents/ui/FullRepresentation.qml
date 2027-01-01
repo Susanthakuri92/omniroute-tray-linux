@@ -586,16 +586,19 @@ Item {
 
                             // Sparkline
                             Row {
-                                height: 30
+                                height: 34
                                 Layout.fillWidth: true
-                                spacing: 1
+                                spacing: 2
                                 Repeater {
                                     model: plasmoidItem ? plasmoidItem.trendPointsModel : []
                                     delegate: Rectangle {
-                                        width: 4
-                                        height: Math.max(2, (modelData.cost / (root.todaySpend + 0.1) * 28))
-                                        color: Qt.rgba(56/255, 189/255, 248/255, 0.6)
+                                        width: Math.max(2, (parent.width / 31) - 2)
+                                        height: Math.max(2, (modelData.cost / (Math.max(root.todaySpend, 0.01) * 1.5) * 32))
+                                        radius: 1.5
+                                        color: sparkArea.containsMouse ? "#38bdf8" : Qt.rgba(56/255, 189/255, 248/255, 0.4)
                                         anchors.bottom: parent.bottom
+
+                                        Behavior on color { ColorAnimation { duration: 150 } }
 
                                         // Tooltip for sparkline bar
                                         MouseArea {
