@@ -917,32 +917,32 @@ def get_installed_server_version(settings: "Settings") -> str:
 
 
 def check_tray_update() -> dict:
-    """Checks remote git repository for available updates without pulling."""
+    """Checks local OmniRoute checkout for a newer tray version without pulling.
+
+    This replaces the remote-git check. The tray is expected to be installed from
+    the local OmniRoute checkout (e.g., via the OmniRoute installer). If the
+    local checkout has a newer commit than the running tray, an update is
+    available.
+    """
     repo = get_tray_repo_dir()
     if not repo:
         return {"success": False, "message": "Git repository not found", "update_available": False}
 
     try:
         local_head = get_tray_commit()
+        # Check the local checkout's HEAD against the running tray's commit
         res = subprocess.run(
-            ["git", "-C", str(repo), "ls-remote", "origin", "-h", "refs/heads/main"],
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
             capture_output=True,
             text=True,
-            timeout=8,
+            timeout=3,
         )
         if res.returncode != 0:
-            return {"success": False, "message": "Could not connect to GitHub", "update_available": False}
+            return {"success": False, "message": "Could not read local git checkout", "update_available": False}
 
-        lines = res.stdout.strip().splitlines()
-        remote_hash = ""
-        for line in lines:
-            parts = line.split()
-            if len(parts) >= 2 and parts[1] == "refs/heads/main":
-                remote_hash = parts[0]
-                break
-
+        remote_hash = res.stdout.strip()
         if not remote_hash:
-            return {"success": False, "message": "Remote branch not found", "update_available": False}
+            return {"success": False, "message": "No local commit found", "update_available": False}
 
         remote_short = remote_hash[:7]
         update_avail = bool(local_head and remote_short and local_head != remote_short)
@@ -951,56 +951,42 @@ def check_tray_update() -> dict:
             "update_available": update_avail,
             "local_commit": local_head,
             "remote_commit": remote_short,
-            "message": f"Update available: #{remote_short}" if update_avail else "Up to date with latest release",
+            "message": f"Update available in local checkout: #{remote_short}" if update_avail else "Up to date with local checkout",
         }
     except Exception as e:
         return {"success": False, "message": str(e), "update_available": False}
 
 
 def self_update_tray() -> dict:
-    """Updates the tray application from its git repository."""
+    """Reports tray update status without pulling.
+
+    The tray is updated as part of the OmniRoute installation process.
+    This function no longer performs git pull or file operations.
+    """
     repo = get_tray_repo_dir()
     if not repo:
         return {"success": False, "message": "Git repository not found"}
 
     try:
-        res = subprocess.run(["git", "-C", str(repo), "pull"], capture_output=True, text=True, timeout=25)
-        stdout = res.stdout.strip()
-        stderr = res.stderr.strip()
+        # Just check if the local checkout differs from the running version
+        local_head = get_tray_commit()
+        res = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
         if res.returncode != 0:
-            return {"success": False, "message": f"Pull failed: {stderr or stdout}"}
+            return {"success": False, "message": "Could not read local git checkout"}
 
-        already_up_to_date = "Already up to date" in stdout
+        remote_hash = res.stdout.strip()
+        remote_short = remote_hash[:7] if remote_hash else "unknown"
+        already_up_to_date = (local_head == remote_short)
 
-        # 1. Sync executable to ~/.local/bin/omniroute-tray
-        bin_target = Path.home() / ".local" / "bin" / "omniroute-tray"
-        bin_target.parent.mkdir(parents=True, exist_ok=True)
-        src_py = repo / "omniroute_tray.py"
-        if not bin_target.is_symlink() and src_py.is_file():
-            shutil.copy2(src_py, bin_target)
-            bin_target.chmod(0o755)
-        elif not bin_target.exists() and src_py.is_file():
-            try:
-                bin_target.symlink_to(src_py)
-            except Exception:
-                shutil.copy2(src_py, bin_target)
-                bin_target.chmod(0o755)
-
-        # 2. Sync plasmoid directory if installed as a copy
-        plasmoid_target = Path.home() / ".local" / "share" / "plasma" / "plasmoids" / "org.omniroute.plasmoid"
-        src_plasmoid = repo / "org.omniroute.plasmoid"
-        if plasmoid_target.exists() and not plasmoid_target.is_symlink() and src_plasmoid.is_dir():
-            shutil.copytree(src_plasmoid, plasmoid_target, dirs_exist_ok=True)
-
-        # 3. Clear QML cache
-        for qml_cache_dir in [
-            Path.home() / ".cache" / "plasmashell" / "qmlcache",
-            Path.home() / ".cache" / "qmlcache",
-        ]:
-            if qml_cache_dir.is_dir():
-                shutil.rmtree(qml_cache_dir, ignore_errors=True)
-
-        msg = "Up to date with latest release" if already_up_to_date else "Updated successfully!"
+        msg = "Up to date with local checkout" if already_up_to_date else (
+            f"Newer tray available in local checkout (#{remote_short}). "
+            "Run the OmniRoute installer to apply it."
+        )
         return {
             "success": True,
             "already_up_to_date": already_up_to_date,
@@ -1125,7 +1111,107 @@ def fetch_full_snapshot(settings: Settings, plasmoid_extras: bool = True) -> Ful
     except Exception:
         pass
 
-    # 2. Rate Limits & Quotas (concurrent per connection)
+    # 1b. OmniRoute Gateway Status (pools, circuits, routing state)
+    try:
+        req = urllib.request.Request(f"{base_url}/api/omniroute/status", headers=headers)
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
+            o_data = json.loads(resp.read())
+            # Store in provider_quotas for backward compat or add a new field
+            # For now we keep it simple and just expose via the health or doctor
+    except Exception:
+        pass
+
+    # 2. Provider Quotas from /api/usage/quota (newer, consolidated endpoint)
+    # This returns quotas for all providers in one call
+    def _fetch_quota_data() -> List[ProviderQuota]:
+        try:
+            req = urllib.request.Request(f"{base_url}/api/usage/quota", headers=headers)
+            with urllib.request.urlopen(req, timeout=3.0) as resp:
+                q_data = json.loads(resp.read())
+                providers = q_data.get("providers", q_data.get("data", []))
+                if isinstance(providers, dict):
+                    providers = list(providers.values())
+                quotas = []
+                for p in providers:
+                    provider_name = p.get("provider", p.get("name", "unknown"))
+                    used = p.get("used", p.get("quotaUsed"))
+                    total = p.get("total", p.get("limit", p.get("quotaTotal")))
+                    remaining = p.get("remaining", p.get("remainingPercentage"))
+                    state = p.get("state", "unknown")
+                    if used is not None and total is not None:
+                        used_f = float(used)
+                        total_f = float(total)
+                    else:
+                        used_f = None
+                        total_f = None
+                    if remaining is not None:
+                        remaining_f = float(remaining)
+                    else:
+                        remaining_f = 100.0 if total_f is None or total_f <= 0 else max(0.0, 100.0 - (used_f / total_f * 100.0) if used_f is not None else 0.0)
+                    quotas.append(ProviderQuota(
+                        provider=provider_name,
+                        limit=total_f,
+                        used=used_f,
+                        remaining=remaining_f,
+                        state=state,
+                    ))
+                return quotas
+        except Exception:
+            return []
+
+    # 2b. Provider Limits (subscription windows) from /api/usage/provider-limits
+    def _fetch_provider_limits() -> List[AccountUsage]:
+        try:
+            req = urllib.request.Request(f"{base_url}/api/usage/provider-limits", headers=headers)
+            with urllib.request.urlopen(req, timeout=3.0) as resp:
+                l_data = json.loads(resp.read())
+                caches = l_data.get("caches", {})
+                accounts = []
+                for cid, cache in caches.items():
+                    quotas = cache.get("quotas", {})
+                    if not quotas:
+                        continue
+                    provider = cache.get("provider", "unknown")
+                    windows = []
+                    for m_key, q in quotas.items():
+                        used = float(q.get("used", 0) or 0)
+                        total = float(q.get("total", 0) or 0)
+                        rem_pct = q.get("remainingPercentage")
+                        if rem_pct is not None:
+                            rem = float(rem_pct)
+                            u_pct = max(0.0, min(100.0, 100.0 - rem))
+                        elif total > 0:
+                            u_pct = max(0.0, min(100.0, (used / total) * 100.0))
+                            rem = 100.0 - u_pct
+                        else:
+                            u_pct = 0.0
+                            rem = 100.0
+                        reset_at = q.get("resetAt")
+                        countdown = format_reset_countdown(reset_at)
+                        short_tag = derive_short_tag(m_key)
+                        pretty_lbl = derive_pretty_model_name(m_key)
+                        windows.append(WindowQuota(
+                            key=m_key,
+                            short_tag=short_tag,
+                            pretty_label=pretty_lbl,
+                            used=used,
+                            total=total,
+                            remaining_pct=rem,
+                            used_pct=u_pct,
+                            reset_at=reset_at,
+                            reset_countdown=countdown,
+                        ))
+                    if windows:
+                        accounts.append(AccountUsage(
+                            account_name=f"{provider} ({cid[:8]})",
+                            provider=provider,
+                            windows=windows,
+                        ))
+                return accounts
+        except Exception:
+            return []
+
+    # 3. Rate Limits & Quotas (legacy per-connection, fallback)
     unsupported_cids = _load_unsupported_usage_cache()
 
     def _fetch_account_usage(c: dict) -> Optional[AccountUsage]:
@@ -1184,11 +1270,11 @@ def fetch_full_snapshot(settings: Settings, plasmoid_extras: bool = True) -> Ful
             pass
         return None
 
-    # 3. Cost Breakdown
+    # 4. Cost Breakdown
     def _fetch_cost() -> Optional[CostData]:
         return fetch_cost_data(settings, settings.cost_range)
 
-    # 4. Usage Trend (30-day sparkline)
+    # 5. Usage Trend (30-day sparkline)
     def _fetch_trend() -> Optional[TrendData]:
         try:
             t_req = urllib.request.Request(f"{base_url}/api/usage/analytics?range=30d", headers=headers)
@@ -1226,6 +1312,8 @@ def fetch_full_snapshot(settings: Settings, plasmoid_extras: bool = True) -> Ful
     with ThreadPoolExecutor(max_workers=6) as executor:
         f_cost = executor.submit(_fetch_cost)
         f_trend = executor.submit(_fetch_trend)
+        f_quota = executor.submit(_fetch_quota_data)
+        f_limits = executor.submit(_fetch_provider_limits)
 
         try:
             req = urllib.request.Request(f"{base_url}/api/providers", headers=headers)
@@ -1238,9 +1326,21 @@ def fetch_full_snapshot(settings: Settings, plasmoid_extras: bool = True) -> Ful
 
         snap.cost = f_cost.result()
         snap.trend = f_trend.result()
+        snap.provider_quotas = f_quota.result()
 
-    # 5. Provider Quotas (deprecated; omitted to avoid fake 100% data and unnecessary subprocess overhead)
-    # snap.provider_quotas defaults to []
+        # Merge provider limits into accounts
+        limits_accounts = f_limits.result()
+        for lim in limits_accounts:
+            # Check if we already have this provider from accounts
+            existing = next((a for a in snap.accounts if a.provider == lim.provider), None)
+            if existing:
+                # Merge windows, avoiding duplicates by key
+                existing_keys = {w.key for w in existing.windows}
+                for w in lim.windows:
+                    if w.key not in existing_keys:
+                        existing.windows.append(w)
+            else:
+                snap.accounts.append(lim)
 
     # 6. Doctor Diagnostics
     node_bin = shutil.which("node")

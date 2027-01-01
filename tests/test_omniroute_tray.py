@@ -257,13 +257,13 @@ class TestTrayUpdateLogic(unittest.TestCase):
     def test_check_tray_already_up_to_date(self, mock_run, mock_commit, mock_repo):
         mock_proc = unittest.mock.MagicMock()
         mock_proc.returncode = 0
-        mock_proc.stdout = "abc1234901234567890\trefs/heads/main\n"
+        mock_proc.stdout = "abc1234"
         mock_run.return_value = mock_proc
 
         res = tray.check_tray_update()
         self.assertTrue(res["success"])
         self.assertFalse(res["update_available"])
-        self.assertEqual(res["message"], "Up to date with latest release")
+        self.assertEqual(res["message"], "Up to date with local checkout")
 
 
 if __name__ == "__main__":
