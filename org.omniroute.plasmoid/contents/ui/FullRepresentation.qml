@@ -553,49 +553,62 @@ Item {
                 // 1. Compact System Status Strip
                 Rectangle {
                     Layout.fillWidth: true
-                    height: 32
+                    height: 80 // Increased height for sparkline
                     radius: 6
                     color: Qt.rgba(1, 1, 1, 0.03)
                     border.color: Qt.rgba(1, 1, 1, 0.07)
                     border.width: 1
 
-                    MouseArea {
-                        id: stripMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                    }
-
-                    QQC2.ToolTip.visible: stripMouse.containsMouse && !breakerMouse.containsMouse
-                    QQC2.ToolTip.text: {
-                        var a = plasmoidItem ? plasmoidItem.healthActiveProviders : 0;
-                        var c = plasmoidItem ? plasmoidItem.healthConfiguredProviders : 0;
-                        return "Real-time health: " + a + " of " + c + " configured providers responding to health checks";
-                    }
-
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 10
+                        anchors.margins: 10
                         spacing: 8
 
-                        Rectangle {
-                            width: 6
-                            height: 6
-                            radius: 3
-                            color: (plasmoidItem && plasmoidItem.healthActiveProviders > 0) ? "#10b981" : "#ef4444"
-                            Layout.alignment: Qt.AlignVCenter
-                        }
+                        ColumnLayout {
+                            spacing: 4
+                            Layout.fillWidth: true
 
-                        Text {
-                            text: (plasmoidItem ? plasmoidItem.healthActiveProviders : 0) + " of " +
-                                  (plasmoidItem ? plasmoidItem.healthConfiguredProviders : 0) + " providers active"
-                            font.pixelSize: 11
-                            font.weight: Font.Medium
-                            color: "#fafafa"
-                            Layout.alignment: Qt.AlignVCenter
-                        }
+                            RowLayout {
+                                spacing: 8
+                                Rectangle {
+                                    width: 6
+                                    height: 6
+                                    radius: 3
+                                    color: (plasmoidItem && plasmoidItem.healthActiveProviders > 0) ? "#10b981" : "#ef4444"
+                                }
+                                Text {
+                                    text: (plasmoidItem ? plasmoidItem.healthActiveProviders : 0) + " of " +
+                                          (plasmoidItem ? plasmoidItem.healthConfiguredProviders : 0) + " providers active"
+                                    font.pixelSize: 11
+                                    color: "#fafafa"
+                                }
+                            }
 
-                        Item { Layout.fillWidth: true }
+                            // Sparkline
+                            Row {
+                                height: 30
+                                Layout.fillWidth: true
+                                spacing: 1
+                                Repeater {
+                                    model: plasmoidItem ? plasmoidItem.trendPointsModel : []
+                                    delegate: Rectangle {
+                                        width: 4
+                                        height: Math.max(2, (modelData.cost / (root.todaySpend + 0.1) * 28))
+                                        color: Qt.rgba(56/255, 189/255, 248/255, 0.6)
+                                        anchors.bottom: parent.bottom
+
+                                        // Tooltip for sparkline bar
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            id: sparkArea
+                                        }
+                                        QQC2.ToolTip.visible: sparkArea.containsMouse
+                                        QQC2.ToolTip.text: modelData.date + ": " + Utils.formatCost(modelData.cost)
+                                    }
+                                }
+                            }
+                        }
 
                         Rectangle {
                             id: breakerPill
