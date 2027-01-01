@@ -1321,6 +1321,11 @@ def fetch_full_snapshot(settings: Settings, plasmoid_extras: bool = True) -> Ful
                 conns = json.loads(resp.read()).get("connections", [])
                 acc_results = list(executor.map(_fetch_account_usage, conns))
                 snap.accounts = [a for a in acc_results if a is not None]
+
+                # Fallback: calculate active providers from connection list if health endpoint failed
+                if snap.health.configured_providers == 0:
+                    snap.health.configured_providers = len(conns)
+                    snap.health.active_providers = len([c for c in conns if c.get("isActive")])
         except Exception:
             pass
 
